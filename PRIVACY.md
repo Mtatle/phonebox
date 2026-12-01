@@ -196,6 +196,12 @@ Last updated: 2026-11-26 (PhoneBox 0.9.30).
   is playing on the phone (Android's media sessions, which needs Notification access to PhoneBox) and shows it in the
   panel's Now playing widget when the computer plays nothing; its buttons then control that app on the phone. The song
   stays on the phone: it is not sent to the computer, stored, or logged, and nothing is read from notifications for it.
+- **Media remote artwork and icons** (Windows, off by default): **Show media sources** on a Media remote widget
+  lets the panel request the selected session's thumbnail over the existing PhoneBox connection. Windows supplies
+  an opaque thumbnail stream and can resolve its backing address, including an HTTP(S) address chosen by the media
+  app. The phone sends only an artwork ID. App icons come from Windows package metadata or locally registered
+  executables. PhoneBox keeps this artwork and the icons in memory. Turn off **Show media sources** on the widgets
+  to stop reading this data for Media remote.
 - **Phone notifications on the computer, the phone bridge** (macOS only, off by default; **Settings › Phone bridge ›
   Show phone notifications on this Mac**): while it is on, the agent shows the call, message and app notifications your
   phone sends it, as ordinary macOS notifications: the app's name, the title (who is calling or who wrote) and the text. Only the apps you allow on the phone are sent, and only to this computer over the same USB / paired Wi-Fi
@@ -331,6 +337,7 @@ shows it.
 | Photo frame widget | Nothing outside your network: the photos in the folder you choose in **Settings › General** go from the agent to the phone over USB or the paired Wi-Fi link (on Windows and macOS large JPEG and PNG photos are scaled down first), one at a time and only while an enabled page shows the widget. Clearing the folder setting or removing the widget stops it, and clearing the folder also deletes the scaled copies. Photos that are only in the cloud (OneDrive Files On-Demand and the like) are skipped, so nothing is downloaded for the slideshow | Nothing |
 | Photo frame widget, Immich source | The Immich server address you enter in **Settings › General › Photo frame** (off by default: the source is a folder until you choose **An Immich album**). The agent fetches the album's list at most every five minutes and each photo's preview-size picture as the slideshow shows it, only while an enabled page shows the widget; the phone never contacts the server and never sees its address, the key or Immich's asset ids. Redirects are not followed. The albums list in settings is requested only when you press **Load albums**. Turn it off by switching **Photos from** back to **A folder on this computer** or by removing the widget | The API key you enter (in an `x-api-key` header) and the requests for the album and its pictures. The address and key stay in `config.json` on this computer |
 | Album art on Linux | The artwork address your music player reports | The request to that address |
+| Media remote artwork on Windows (only with **Show media sources**) | Any backing address the media app supplies to Windows for the selected thumbnail | Windows' request for the thumbnail |
 | OSC controls (Control Deck) | The OSC host and port you configure, over UDP | The control value |
 | Antigravity quota through its CLI | Whatever the Antigravity CLI contacts with its own sign-in (PhoneBox only starts it) | Decided by the CLI |
 | Webhooks | Inbound only: scripts and services you set up post to the agent | Nothing is sent out |

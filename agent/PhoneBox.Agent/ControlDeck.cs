@@ -227,13 +227,23 @@ public sealed partial class ControlDeck : BackgroundService
     internal static bool WantsLevels(string? levels) =>
         levels is "1" || string.Equals(levels, "true", StringComparison.OrdinalIgnoreCase);
 
+    private static bool MediaDetailsShown(AgentConfig config) =>
+        config.Widgets(enabledPagesOnly: true).Any(w => w.Type == "media-remote" && w.Bool("showSources") == true);
+
+    public async Task<AlbumArt?> MediaArt(Guid id, CancellationToken ct)
+    {
+        if (!MediaDetailsShown(_config.Get())) return null;
+        var art = await _native.MediaArt(id, ct);
+        return MediaDetailsShown(_config.Get()) ? art : null;
+    }
+
     public async Task<object> Snapshot(CancellationToken ct, bool levels = false)
     {
         RefreshHardware();
         var c = _config.Get();
         IReadOnlyList<DeckMedia> media = [];
         string? mediaError = null;
-        try { media = await _native.Media(ct); } catch { mediaError = "Media sessions are unavailable"; }
+        try { media = await _native.Media(ct, MediaDetailsShown(c)); } catch { mediaError = "Media sessions are unavailable"; }
         object[] sleep;
         lock (_state) sleep = _sleep.Select(p => (object)new { id = p.Key, at = p.Value }).ToArray();
         return new

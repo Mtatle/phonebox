@@ -1,4 +1,5 @@
 using Windows.Media.Control;
+using Windows.Storage.Streams;
 
 namespace PhoneBox.Agent;
 
@@ -88,14 +89,7 @@ public sealed class MediaMonitor(ILogger<MediaMonitor> log) : BackgroundService
         // Refresh after metadata events and while a new track's thumbnail is still settling.
         try
         {
-            await _art.UpdateAsync(key, revision, props.Thumbnail is { } thumb ? async token =>
-            {
-                using var stream = await thumb.OpenReadAsync();
-                if (stream.Size > 8 * 1024 * 1024) return null;
-                using var ms = new MemoryStream();
-                await stream.AsStreamForRead().CopyToAsync(ms, token);
-                return ms.Length > 0 ? new AlbumArt(ms.ToArray(), string.IsNullOrEmpty(stream.ContentType) ? "image/png" : stream.ContentType) : null;
-            } : null, ct);
+            await _art.UpdateAsync(key, revision, props.Thumbnail is { } thumb ? token => ReadArt(thumb, token) : null, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { log.LogDebug("cover art: {Msg}", ex.Message); }
@@ -119,6 +113,24 @@ public sealed class MediaMonitor(ILogger<MediaMonitor> log) : BackgroundService
             ArtId: Art is null ? 0 : _art.Id,
             CanSeek: pb.Controls.IsPlaybackPositionEnabled,
             PlaybackRate: rate) { SampledAt = sampledAt };
+    }
+
+    internal static async Task<AlbumArt?> ReadArt(IRandomAccessStreamReference thumbnail, CancellationToken ct,
+        int maxBytes = 8 * 1024 * 1024)
+    {
+        using var stream = await thumbnail.OpenReadAsync().AsTask(ct);
+        var size = stream.Size;
+        if (size > (ulong)maxBytes) return null;
+        using var bytes = new MemoryStream((int)size);
+        var input = stream.AsStreamForRead();
+        var buffer = new byte[8192];
+        int read;
+        while ((read = await input.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            if (bytes.Length + read > maxBytes) return null;
+            bytes.Write(buffer, 0, read);
+        }
+        return bytes.Length > 0 ? new AlbumArt(bytes.ToArray(), string.IsNullOrEmpty(stream.ContentType) ? "image/png" : stream.ContentType) : null;
     }
 
     public async Task<bool> Control(string action, long? ms)

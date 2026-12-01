@@ -14,6 +14,8 @@ public sealed class DeckAuditTests
         public readonly List<string> Writes = [];
         public List<DeckSession> Sessions = [];
         public List<DeckMedia> Players = [new("Spotify.exe", "Spotify", "Track", true, 0, 100000, true, true, true, false, "None")];
+        public Guid ArtworkId { get; } = Guid.NewGuid();
+        public int ArtworkReads { get; private set; }
         public DeckAudio Audio() => new(true, null, [new("speaker", "Speaker", "output", true, 40, false, 0, 2), new("mic", "Mic", "input", true, 70, true, 0, 1)], Sessions.ToArray());
         public bool Device(string id, int? volume, bool? muted, int? channel = null) { Writes.Add("device:" + id); return true; }
         public bool Session(string id, int? volume, bool? muted) { Writes.Add("session:" + id + ":" + volume); Sessions = Sessions.Select(s => s.Id == id ? s with { Volume = volume ?? s.Volume, Muted = muted ?? s.Muted } : s).ToList(); return true; }
@@ -23,6 +25,11 @@ public sealed class DeckAuditTests
         public IReadOnlyList<DeckItem> PowerPlans() => [];
         public Task<bool> PlatformAction(string kind, string target, string? argument, int value, CancellationToken ct) => Task.FromResult(true);
         public Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct) => Task.FromResult<IReadOnlyList<DeckMedia>>(Players.ToArray());
+        public Task<AlbumArt?> MediaArt(Guid id, CancellationToken ct)
+        {
+            ArtworkReads++;
+            return Task.FromResult<AlbumArt?>(id == ArtworkId ? new([1], "image/png") : null);
+        }
         public Task<bool> MediaAction(string id, string action, long value, CancellationToken ct) { Writes.Add("media:" + action + ":" + id); return Task.FromResult(Players.Any(p => p.Id == id)); }
         public void Play(string id, string file, string? device, int volume) { }
         public void StopSound(string? id) { }
@@ -39,6 +46,35 @@ public sealed class DeckAuditTests
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> format) { lock (Lines) Lines.Add(format(state, ex)); }
     }
     private static string TempDir(string name) { var d = Path.Combine(Path.GetTempPath(), "phonebox-audit-" + name + "-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(d); return d; }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SessionArtworkRequiresAnEnabledMediaRemoteWithSources(bool pageEnabled, bool showSources)
+    {
+        var dir = TempDir("media-art");
+        try
+        {
+            var path = Path.Combine(dir, "config.json");
+            File.WriteAllText(path, JsonSerializer.Serialize(new
+            {
+                pages = new object[]
+                {
+                    new { id = "home", enabled = true },
+                    new { id = "media", enabled = pageEnabled,
+                        widgets = new[] { new { id = "remote", type = "media-remote", options = new { showSources } } } }
+                }
+            }));
+            var native = new Native();
+            using var deck = new ControlDeck(new ConfigStore(path), native, NullLogger<ControlDeck>.Instance);
+            var art = await deck.MediaArt(native.ArtworkId, default);
+            Assert.Equal(pageEnabled && showSources, art is not null);
+            Assert.Equal(pageEnabled && showSources ? 1 : 0, native.ArtworkReads);
+            Assert.Null(await deck.MediaArt(Guid.NewGuid(), default));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 
     // ---- P1: a Spotify HTTP timeout escapes Snapshot()/Act() instead of becoming "unavailable"
     private sealed class Slow : HttpMessageHandler

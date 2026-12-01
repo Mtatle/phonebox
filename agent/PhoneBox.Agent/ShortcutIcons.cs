@@ -64,6 +64,19 @@ internal static class ShortcutIcons
         var path = ResolvePath(sc.Cmd);
         if (path is null) return null;
 #if WINDOWS
+        return WindowsFileIcon(path);
+#else
+        var name = Path.GetFileNameWithoutExtension(path);
+        // UnixProc.Icon only recognises a macOS bundle when the path contains ".app/"; a bare "X.app" has nothing after it.
+        var probe = path.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? path + "/" : path;
+        return UnixProc.Icon(name, probe);
+#endif
+    }
+
+#if WINDOWS
+    internal static byte[]? WindowsFileIcon(string path)
+    {
+        if (!IsResolvedProgram(path)) return null;
         try
         {
             using var ico = System.Drawing.Icon.ExtractAssociatedIcon(path);
@@ -74,13 +87,8 @@ internal static class ShortcutIcons
             return ms.ToArray();
         }
         catch { return null; }
-#else
-        var name = Path.GetFileNameWithoutExtension(path);
-        // UnixProc.Icon only recognises a macOS bundle when the path contains ".app/"; a bare "X.app" has nothing after it.
-        var probe = path.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? path + "/" : path;
-        return UnixProc.Icon(name, probe);
-#endif
     }
+#endif
 
     /// <summary>
     /// True for an actual file path ("C:\…\app.exe", "/usr/bin/x", "code", "~/bin/x"); false for a builtin: command,

@@ -384,6 +384,7 @@
       'w.setImageUrl': 'Set an image address (https://…) in the settings',
       'w.tapToStart': 'Tap to start',
       'w.a.start': 'Start',
+      'w.a.play': 'Play',
       'w.a.pause': 'Pause',
       'w.a.restart': 'Restart',
       'w.a.skip': 'Skip to the next step',
@@ -13900,6 +13901,36 @@
   for (const [lang, entries] of Object.entries(STEAM_CATALOG)) {
     if (!CATALOG[lang]) CATALOG[lang] = {};
     Object.assign(CATALOG[lang], entries);
+  }
+
+  const MEDIA_REMOTE_CATALOG = {
+    tr: ["Medya kaynaklarını göster", "Başlığı gizle", "Oynat"],
+    de: ["Medienquellen anzeigen", "Titel ausblenden", "Abspielen"],
+    fr: ["Afficher les sources multimédias", "Masquer le titre", "Lire"],
+    es: ["Mostrar las fuentes multimedia", "Ocultar el título", "Reproducir"],
+    it: ["Mostra le sorgenti multimediali", "Nascondi il titolo", "Riproduci"],
+    pt: ["Mostrar fontes multimédia", "Ocultar o título", "Reproduzir"],
+    "pt-BR": ["Mostrar fontes de mídia", "Ocultar o título", "Reproduzir"],
+    ro: ["Afișează sursele media", "Ascunde titlul", "Redă"],
+    nl: ["Mediabronnen tonen", "Titel verbergen", "Afspelen"],
+    pl: ["Pokaż źródła multimediów", "Ukryj tytuł", "Odtwórz"],
+    ru: ["Показывать источники медиа", "Скрыть заголовок", "Воспроизвести"],
+    el: ["Εμφάνιση πηγών πολυμέσων", "Απόκρυψη τίτλου", "Αναπαραγωγή"],
+    vi: ["Hiện nguồn phương tiện", "Ẩn tiêu đề", "Phát"],
+    zh: ["显示媒体来源", "隐藏标题", "播放"],
+    ja: ["メディアソースを表示", "タイトルを非表示", "再生"],
+    ko: ["미디어 소스 표시", "제목 숨기기", "재생"],
+    id: ["Tampilkan sumber media", "Sembunyikan judul", "Putar"],
+    th: ["แสดงแหล่งสื่อ", "ซ่อนชื่อเรื่อง", "เล่น"],
+    uk: ["Показувати джерела медіа", "Приховати заголовок", "Відтворити"],
+    hi: ["मीडिया स्रोत दिखाएँ", "शीर्षक छिपाएँ", "चलाएँ"],
+    cs: ["Zobrazit zdroje médií", "Skrýt nadpis", "Přehrát"],
+    ar: ["إظهار مصادر الوسائط", "إخفاء العنوان", "تشغيل"],
+    "zh-Hant": ["顯示媒體來源", "隱藏標題", "播放"],
+  };
+  for (const [lang, [showSources, hideTitle, play]] of Object.entries(MEDIA_REMOTE_CATALOG)) {
+    CATALOG[lang] = { ...CATALOG[lang], 'Show media sources': showSources, 'Hide title': hideTitle };
+    STRINGS[lang] = { ...STRINGS[lang], 'w.a.play': play };
   }
 
   const WATER_CATALOG = {

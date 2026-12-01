@@ -68,7 +68,12 @@ public sealed record DeckSession(string Id, string Name, int Pid, string DeviceI
 public sealed record DeckAudio(bool Available, string? Error, IReadOnlyList<DeckDevice> Devices, IReadOnlyList<DeckSession> Sessions,
     IReadOnlyDictionary<string, string>? Defaults = null);
 public sealed record DeckMedia(string Id, string Name, string Title, bool Playing, long Position, long Duration,
-    bool CanSeek, bool CanShuffle, bool CanRepeat, bool Shuffle, string Repeat);
+    bool CanSeek, bool CanShuffle, bool CanRepeat, bool Shuffle, string Repeat)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeckMediaDetails? Details { get; init; }
+}
+public sealed record DeckMediaDetails(string Name, string? Icon, string? ArtId);
 public sealed record DeckMonitor(string Id, string Name, int? Brightness, int Width, int Height, int Hz);
 /// <summary>A control's answer. <see cref="Mics"/> and <see cref="Camera"/> are set only by "mics-camera-off" (and
 /// <see cref="Mics"/> by "mics-on"), so the phone can say in its own language what happened to each.</summary>
@@ -111,6 +116,8 @@ internal interface IDeckNative : IDisposable
     Task<bool> PlatformAction(string kind, string target, string? argument, int value, CancellationToken ct);
     string? ActionState(DeckAction action) => null;
     Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct);
+    Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct, bool details) => Media(ct);
+    Task<AlbumArt?> MediaArt(Guid id, CancellationToken ct) => Task.FromResult<AlbumArt?>(null);
     Task<bool> MediaAction(string id, string action, long value, CancellationToken ct);
     async Task<(bool Ok, bool WasPlaying)> MediaActionWithState(string id, string action, long value, CancellationToken ct)
     {
