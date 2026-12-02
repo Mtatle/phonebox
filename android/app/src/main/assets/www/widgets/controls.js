@@ -313,157 +313,26 @@ function hold(box, options, power = null) {
   };
 }
 
-// Inline buttons use the same panel selection as Media sources.
-function inlineMediaSources(choose) {
-  const list = h('div', 'deck-inline-sources');
-  list.hidden = true;
-  list.setAttribute('role', 'group');
-  list.setAttribute('aria-label', tp('Media sources'));
-  const buttons = new Map();
-  return { list, render(media, current) {
-    const ids = new Set();
-    const players = media.filter(player => {
-      if (ids.has(player.id)) return false;
-      ids.add(player.id);
-      return true;
-    });
-    list.hidden = players.length < 2;
-    reconcile(list, players.map(player => {
-      const name = player.details?.name || player.name || player.id, image = player.details?.icon;
-      let entry = buttons.get(player.id);
-      if (!entry || entry.name !== name || entry.image !== image) {
-        const badge = h('span', 'deck-source-badge', Array.from(name)[0]?.toUpperCase() || '?');
-        badge.setAttribute('aria-hidden', 'true');
-        if (image && image.length <= 21848 && /^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
-          const appIcon = h('img'); appIcon.alt = '';
-          appIcon.addEventListener('load', () => badge.replaceChildren(appIcon), { once: true });
-          appIcon.src = 'data:image/png;base64,' + image;
-        }
-        const element = button(badge, () => choose(player.id), name);
-        element.title = name;
-        entry = { element, name, image };
-        buttons.set(player.id, entry);
-      }
-      entry.element.setAttribute('aria-pressed', String(player.id === current?.id));
-      return entry.element;
-    }));
-    for (const id of buttons.keys()) if (!ids.has(id)) buttons.delete(id);
-  } };
-}
-
-function mediaView(box, options, mode, heading) {
-  const details = mode === 'remote' && options.showSources === true;
-  let latest = null, current = null;
-  const sources = details && !options.player ? inlineMediaSources(id => {
-    if (!latest?.media?.some(player => player.id === id)) return;
-    store.set('control-player', id);
-    render(latest);
-  }) : null;
-  const title = h('div', 'deck-track'), source = h('div', 'deck-caption');
-  let cover = null, artKey = '';
-  let layout = box, header = null;
-  if (details) {
-    box.classList.add('deck-media-details');
-    layout = h('div', 'deck-media-layout');
-    box.append(layout);
-    header = h('div', 'deck-media-header', heading, sources?.list);
-    header.hidden = !heading;
-    cover = h('div', 'deck-inline-art', icon('music'));
-    layout.append(header, h('div', 'deck-inline-track', cover, h('div', 'deck-inline-meta', title, source)));
-  } else {
-    if (heading) layout.append(heading);
-    layout.append(title, source);
-  }
+function mediaView(box, options, mode) {
+  const title = h('div', 'deck-track'), source = h('div', 'deck-caption'); box.append(title, source);
+  let current = null;
   const call = (op, value) => current ? deckCommand('media', { id: current.id, op, value }) : Promise.reject(new Error(t('w.noMediaSelected')));
-  const controls = h('div', 'deck-toolbar');
-  let timeline = null, elapsed = null, duration = null, dragTarget = null, dragging = false, seeking = null;
-  if (details) {
-    timeline = slider(tp('Playback position'), async value => {
-      if (!current || current.id !== dragTarget || !current.canSeek) return;
-      const request = seeking = { id: current.id };
-      try { await call('seek', value); } finally { if (seeking === request) seeking = null; }
-    });
-    elapsed = h('span', 'deck-inline-elapsed');
-    duration = h('span', 'deck-inline-duration');
-    const input = timeline.input;
-    input.addEventListener('pointerdown', () => { dragTarget = current?.id; dragging = true; });
-    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'])
-      input.addEventListener(event, () => { dragging = false; });
-    input.addEventListener('keydown', () => { dragTarget = current?.id; });
-    input.addEventListener('input', () => {
-      elapsed.textContent = fmtTime(+input.value);
-      input.setAttribute('aria-valuetext', elapsed.textContent);
-    });
-    layout.append(h('div', 'deck-inline-timeline', input, h('div', 'deck-inline-times', elapsed, duration)));
-  }
-  layout.append(controls);
-  let seek = null, shuffle = null, repeat = null, play = null, playState = null;
+  const controls = h('div', 'deck-toolbar'); box.append(controls);
+  let seek = null, shuffle = null, repeat = null;
   if (mode === 'seek') { seek = slider(tp('Playback position'), value => call('seek', value)); box.append(seek.input, seek.number); }
   else if (mode === 'modes') {
     shuffle = button(tp('Shuffle'), () => call('shuffle', current.shuffle ? 0 : 1));
     repeat = button(tp('Repeat'), () => call('repeat', current.repeat === 'None' ? 1 : current.repeat === 'Track' ? 2 : 0));
     controls.append(shuffle, repeat);
-  } else {
-    play = button(icon('play'), () => call('playpause'), tp('Play or pause'));
-    controls.append(button(icon('skip-back'), () => call('prev'), tp('Previous track')), play, button(icon('skip-forward'), () => call('next'), tp('Next track')));
-  }
-  const render = data => {
-    latest = data;
+  } else controls.append(button(icon('skip-back'), () => call('prev'), tp('Previous track')), button(icon('play'), () => call('playpause'), tp('Play or pause')), button(icon('skip-forward'), () => call('next'), tp('Next track')));
+  return data => {
     current = selectedPlayer(data, options);
-    sources?.render(data.media || [], current);
-    title.textContent = current?.title || t('w.noMediaSelected');
-    const playerName = current && ((details && current.details?.name) || current.name);
-    source.textContent = playerName || tp('Choose a source in Media sources');
+    title.textContent = current?.title || t('w.noMediaSelected'); source.textContent = current?.name || tp('Choose a source in Media sources');
     controls.querySelectorAll('button').forEach(b => b.disabled = !current);
-    if (details) {
-      header.hidden = !heading && (!sources || sources.list.hidden);
-      title.title = title.textContent;
-      source.title = source.textContent;
-      const playing = !!current?.playing;
-      if (playing !== playState) {
-        playState = playing;
-        play.replaceChildren(icon(playing ? 'pause' : 'play'));
-        play.setAttribute('aria-label', t(playing ? 'w.a.pause' : 'w.a.play'));
-      }
-      const length = Math.max(0, Number(current?.duration) || 0);
-      const position = Math.min(length, Math.max(0, Number(current?.position) || 0));
-      timeline.input.max = Math.max(1, length);
-      timeline.input.disabled = !length || !current?.canSeek;
-      if (dragTarget !== null && current?.id !== dragTarget) {
-        timeline.input.blur();
-        dragTarget = null; dragging = false;
-      }
-      const editing = dragging || (seeking !== null && seeking.id === current?.id);
-      if (!editing) timeline.input.value = String(position);
-      timeline.set(+timeline.input.value);
-      elapsed.textContent = length ? fmtTime(+timeline.input.value) : '?';
-      duration.textContent = length ? fmtTime(length) : '?';
-      timeline.input.setAttribute('aria-valuetext', elapsed.textContent);
-      // Older agents only expose artwork for the system player. Use it when the match is unambiguous.
-      let key = current?.details?.artId || '';
-      if (current && !current.details) {
-        const globalMedia = D.state?.media;
-        const matching = globalMedia && (data.media || []).filter(p =>
-          p.name?.toLowerCase() === globalMedia.app?.toLowerCase() && p.title === globalMedia.title);
-        if (matching?.length === 1 && matching[0].id === current.id) key = globalMedia.artId || '';
-      }
-      if (key !== artKey) {
-        artKey = key;
-        cover.querySelector('img')?.remove();
-        if (key) {
-          const art = h('img', 'deck-inline-cover');
-          art.alt = ''; art.hidden = true;
-          art.onload = () => { art.hidden = false; };
-          art.src = API + '/art?id=' + encodeURIComponent(key);
-          cover.append(art);
-        }
-      }
-    }
     if (seek) { seek.input.max = Math.max(1, current?.duration || 1); seek.set(current?.position || 0); seek.number.textContent = `${Math.floor((current?.position || 0) / 1000)} / ${Math.floor((current?.duration || 0) / 1000)} s`; seek.input.disabled = !current?.canSeek; }
     if (shuffle) { shuffle.disabled = !current?.canShuffle; shuffle.setAttribute('aria-pressed', String(!!current?.shuffle)); }
     if (repeat) { repeat.disabled = !current?.canRepeat; repeat.textContent = tp('Repeat: ') + tp(current?.repeat || 'None'); }
   };
-  return render;
 }
 
 const groups = {
@@ -823,9 +692,7 @@ export function registerDeckWidget(type, title, mode = type) {
   W[type] = {
     needs: ['tick'],
     create(box, { o, page, w }) {
-      box.classList.add('control-deck');
-      const heading = mode === 'remote' && o.hideTitle === true ? null : h('div', 'w-title', o.title || en(title));
-      if (heading && !['remote', 'seek', 'modes'].includes(mode)) box.append(heading);
+      box.classList.add('control-deck'); box.append(h('div', 'w-title', o.title || en(title)));
       const meterView = METER_TYPES.has(type) ? { box, page } : null;
       if (meterView) meterViews.add(meterView);
       let render = null, component = null, alive = true, loading = false;
@@ -835,7 +702,7 @@ export function registerDeckWidget(type, title, mode = type) {
       else if (mode === 'sources' || mode === 'plans') render = chooser(box, o, mode === 'sources' ? 'media' : 'plans');
       else if (mode === 'ptt') component = hold(box, o);
       else if (mode === 'listen') component = listening(box, `${page.id}/${w.id}`);
-      else if (['remote', 'seek', 'modes'].includes(mode)) render = mediaView(box, o, mode, heading);
+      else if (['remote', 'seek', 'modes'].includes(mode)) render = mediaView(box, o, mode);
       else if (mode === 'panic' || mode === 'mics-camera-off') {
         box.append(mode === 'panic' ? button(tp('Mute audio + microphones'), () => deckCommand('panic'))
           : button(tp('Mute microphones + stop OBS camera'), micsCameraOff));

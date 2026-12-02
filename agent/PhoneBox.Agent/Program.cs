@@ -1278,15 +1278,8 @@ app.MapGet("/api/phones", (ConfigStore cfg) =>
     }).OrderByDescending(p => p.lastSeen ?? 0));
 });
 
-app.MapGet("/api/art", async (string? id, HttpResponse response, MediaMonitor media, ControlDeck deck, CancellationToken ct) =>
-{
-    if (!Guid.TryParseExact(id, "N", out var token))
-        return media.Art is { } current ? Results.File(current.Bytes, current.Mime) : Results.NotFound();
-    if (await deck.MediaArt(token, ct) is not { } art) return Results.NotFound();
-    response.Headers.XContentTypeOptions = "nosniff";
-    response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
-    return Results.File(art.Bytes, art.Mime);
-});
+app.MapGet("/api/art", (MediaMonitor media) =>
+    media.Art is { } art ? Results.File(art.Bytes, art.Mime) : Results.NotFound());
 
 // A Now playing or Synced lyrics widget on screen asks every few seconds: the agent reads the players every second
 // only while one does (on macOS each reading starts nowplaying-cli, #523)

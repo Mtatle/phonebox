@@ -1,12 +1,12 @@
 const { test, expect } = require('@playwright/test');
 
-async function show(page, type, options = {}, { w = 12, h = 6, widgets = [] } = {}) {
+async function show(page, type, options = {}) {
   await page.goto('/panel/style.css');
-  await page.evaluate(({ type, options, w, h, widgets }) => {
+  await page.evaluate(({ type, options }) => {
     localStorage.clear();
     localStorage.setItem('pb-demo-config', JSON.stringify({ night: { enabled: false }, shortcuts: [],
-      pages: [{ id: 'controls', title: 'Controls', widgets: [{ id: 'control', type, x: 0, y: 0, w, h, options }, ...widgets] }] }));
-  }, { type, options, w, h, widgets });
+      pages: [{ id: 'controls', title: 'Controls', widgets: [{ id: 'control', type, x: 0, y: 0, w: 12, h: 6, options }] }] }));
+  }, { type, options });
   await page.goto('/panel/');
   await expect(page.locator('body')).not.toHaveClass(/night/);
 }
@@ -527,114 +527,3 @@ test.describe('power buttons under a finger', () => {
     await finger('touchEnd');
   });
 });
-
-test('inline media sources share selection and target playback and seeking without changing playback on selection', async ({ page }) => {
-  await show(page, 'media-remote', { showSources: true },
-    { w: 8, widgets: [{ id: 'sources', type: 'media-sources', x: 8, y: 0, w: 4, h: 6 }] });
-  const remote = page.locator('.deck-media-details');
-  const sources = remote.getByRole('group', { name: 'Media sources' });
-  const spotify = sources.getByRole('button', { name: 'Spotify', exact: true });
-  const browser = sources.getByRole('button', { name: 'Browser', exact: true });
-  const standalone = page.locator('.w-media-sources');
-  const cover = remote.locator('.deck-inline-cover');
-  await expect(spotify).toHaveAttribute('aria-pressed', 'true');
-  await expect(remote.locator('.deck-track')).toHaveText('Midnight Circuit');
-  await expect(remote.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
-  await expect(cover).toBeVisible();
-  const spotifyCover = await cover.getAttribute('src');
-  await page.evaluate(() => {
-    const fetchDemo = window.fetch;
-    window.mediaCommands = [];
-    window.fetch = (url, init) => {
-      const path = new URL(url, location.href);
-      if (path.pathname.endsWith('/controls/command/media')) window.mediaCommands.push(Object.fromEntries(path.searchParams));
-      return fetchDemo(url, init);
-    };
-  });
-  await browser.click();
-  await expect(browser).toHaveAttribute('aria-pressed', 'true');
-  await expect(spotify).toHaveAttribute('aria-pressed', 'false');
-  await expect(standalone.getByRole('button', { name: 'Browser', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(remote.locator('.deck-track')).toHaveText('Engineering session');
-  await expect(cover).toBeVisible();
-  await expect(cover).not.toHaveAttribute('src', spotifyCover);
-  expect(await page.evaluate(() => window.mediaCommands)).toEqual([]);
-
-  await remote.getByRole('slider', { name: 'Playback position' }).press('ArrowRight');
-  await expect.poll(() => page.evaluate(() => window.mediaCommands)).toEqual([{ id: 'browser', op: 'seek', value: '10001' }]);
-  await remote.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect(remote.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
-  expect((await page.evaluate(() => window.mediaCommands))[1]).toEqual({ id: 'browser', op: 'playpause' });
-  await standalone.getByRole('button', { name: 'Spotify', exact: true }).click();
-  await expect(spotify).toHaveAttribute('aria-pressed', 'true');
-});
-
-test('inline sources are opt-in, support a hidden title and respect a pinned player', async ({ page }) => {
-  await show(page, 'media-remote');
-  await expect(page.locator('.control-deck > .w-title')).toHaveText('Media remote');
-  await expect(page.locator('.deck-inline-sources, .deck-inline-timeline')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Play or pause' })).toBeEnabled();
-  await show(page, 'media-remote', { hideTitle: true });
-  await expect(page.locator('.control-deck .w-title')).toHaveCount(0);
-  await show(page, 'media-remote', { showSources: true, player: 'browser', hideTitle: true, title: 'My media' });
-  await expect(page.locator('.control-deck .w-title, .deck-inline-sources')).toHaveCount(0);
-  await expect(page.locator('.deck-media-header')).toBeHidden();
-  await expect(page.locator('.deck-track')).toHaveText('Engineering session');
-  await expect(page.locator('.deck-inline-cover')).toBeVisible();
-
-  expect(await page.evaluate(() => {
-    const { LANGUAGES, CATALOG, STRINGS } = window.PhoneBoxI18n;
-    return LANGUAGES.filter(({ code }) => !STRINGS[code]?.['w.a.play']
-      || (code !== 'en' && (!CATALOG[code]?.['Show media sources'] || !CATALOG[code]?.['Hide title'])));
-  })).toEqual([]);
-});
-
-test('a disappearing source falls back to the remaining player, then to the empty state', async ({ page }) => {
-  await show(page, 'media-remote', { showSources: true, hideTitle: true });
-  await page.getByRole('button', { name: 'Browser', exact: true }).click();
-  await expect(page.locator('.deck-track')).toHaveText('Engineering session');
-  await page.evaluate(() => {
-    const fetchDemo = window.fetch;
-    window.mediaCount = 1;
-    window.fetch = async (url, init) => {
-      const response = await fetchDemo(url, init);
-      if (!new URL(url, location.href).pathname.endsWith('/controls/state')) return response;
-      const data = await response.json();
-      return new Response(JSON.stringify({ ...data, media: data.media.slice(0, window.mediaCount) }), { headers: response.headers });
-    };
-  });
-  await expect(page.getByRole('group', { name: 'Media sources' })).toBeHidden();
-  await expect(page.locator('.deck-media-header')).toBeHidden();
-  await expect(page.locator('.deck-track')).toHaveText('Midnight Circuit');
-  await page.evaluate(() => { window.mediaCount = 0; });
-  await expect(page.getByRole('slider', { name: 'Playback position' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Next track' })).toBeDisabled();
-  await expect(page.locator('.deck-inline-cover')).toHaveCount(0);
-});
-
-for (const { label, viewport, w, h, hideTitle } of [
-  { label: 'large', viewport: { width: 780, height: 460 }, w: 8, h: 4 },
-  { label: 'medium', viewport: { width: 880, height: 420 }, w: 7, h: 3 },
-  { label: 'short', viewport: { width: 780, height: 360 }, w: 6, h: 2, hideTitle: true },
-  { label: 'narrow', viewport: { width: 420, height: 360 }, w: 4, h: 2 },
-]) {
-  test('inline media remote fits a ' + label + ' widget', async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport);
-    await show(page, 'media-remote', { showSources: true, hideTitle }, { w, h });
-    const remote = page.locator('.deck-media-details');
-    const sources = remote.locator('.deck-media-header .deck-inline-sources');
-    const browser = sources.getByRole('button', { name: 'Browser', exact: true });
-    await expect(browser).toBeVisible();
-    if (label !== 'large') await browser.click();
-    const transport = remote.getByRole('button', { name: label === 'large' ? 'Pause' : 'Play', exact: true });
-    await expect(transport).toBeInViewport();
-    const outer = await remote.boundingBox(), playback = await transport.boundingBox();
-    const header = await remote.locator('.deck-media-header').boundingBox(), sourceStrip = await sources.boundingBox();
-    expect(sourceStrip.x + sourceStrip.width).toBeCloseTo(header.x + header.width, 0);
-    expect((await browser.boundingBox()).width).toBeGreaterThanOrEqual(44);
-    expect(playback.y + playback.height).toBeLessThanOrEqual(outer.y + outer.height);
-    expect(await remote.locator('.deck-media-layout').evaluate(e => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
-    await expect(remote.locator('.deck-inline-cover')).toBeVisible();
-    await testInfo.attach(label, { body: await remote.screenshot(), contentType: 'image/png' });
-  });
-}

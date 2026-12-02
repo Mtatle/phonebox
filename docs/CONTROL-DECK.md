@@ -74,14 +74,6 @@ refuses the mute is retried and closed to push-to-talk until the mute lands. The
 Windows takes admin rights or disabling its driver. The phone shows what happened to each part, and says
 **Camera not turned off** when OBS is not connected or did not stop the virtual camera.
 
-In **Settings → Pages**, select a **Media remote** widget to edit these options:
-
-- **Show media sources** (off by default) adds playback position and available cover art. When two or more players
-  are available, the header also shows a picker. The picker shares the standalone **Media sources** widget's
-  selection. Choosing a source leaves playback alone. On Windows, icons come from registered apps when possible.
-- **Hide title** (off by default) hides the widget heading, including a custom title.
-- **Pinned player** keeps the widget on that player and hides its picker. Clear the pin to follow the shared selection.
-
 The music sleep timer fades matching application sessions over its final thirty seconds, pauses the selected player,
 then restores volume. A manual volume adjustment takes ownership away from the fade. Players without a matching
 application audio session can still be paused; their volume cannot be faded. Soundboard files and radio streams play

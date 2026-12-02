@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Windows.Media;
 using Windows.Media.Control;
-using Windows.Storage.Streams;
 using System.Windows.Forms;
 using Windows.Management.Deployment;
 
@@ -22,10 +21,6 @@ internal sealed partial class WindowsDeckNative(MediaMonitor? mediaMonitor = nul
     private readonly Dictionary<string, (WasapiPlayer Output, WaveStream Reader, MMDevice Device)> _sounds = [];
     private readonly Dictionary<string, IDisposable> _hls = [];
     private GlobalSystemMediaTransportControlsSessionManager? _media;
-    private readonly SemaphoreSlim _mediaRead = new(1, 1);
-    private readonly Dictionary<string, SessionArt> _sessionArt = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string Name, string? Icon)> _mediaSources = new(StringComparer.Ordinal);
-    private volatile Dictionary<Guid, SessionCover> _mediaArt = [];
 
     public event Action<string>? SoundStopped;
 
@@ -220,141 +215,32 @@ internal sealed partial class WindowsDeckNative(MediaMonitor? mediaMonitor = nul
         finally { Marshal.ReleaseComObject(policy); }
     }
 
-    public Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct) => ReadMedia(ct, null);
-    public Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct, bool details) => ReadMedia(ct, details);
-    public async Task<AlbumArt?> MediaArt(Guid id, CancellationToken ct)
+    public async Task<IReadOnlyList<DeckMedia>> Media(CancellationToken ct)
     {
-        if (!_mediaArt.TryGetValue(id, out var cover)) return null;
-        var art = await cover.Read.WaitAsync(ct);
-        return _mediaArt.ContainsKey(id) ? art : null;
-    }
-
-    private async Task<IReadOnlyList<DeckMedia>> ReadMedia(CancellationToken ct, bool? details)
-    {
-        await _mediaRead.WaitAsync(ct);
-        try { return await ReadMediaCore(ct, details); }
-        finally { _mediaRead.Release(); }
-    }
-
-    private async Task<IReadOnlyList<DeckMedia>> ReadMediaCore(CancellationToken ct, bool? details)
-    {
-        _media ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(ct);
-        var current = _media.GetCurrentSession();
-        var result = new List<DeckMedia>();
-        var artwork = new Dictionary<Guid, SessionCover>();
-        var observed = new HashSet<string>(StringComparer.Ordinal);
-        // The Windows command path also chooses the current session first when an app has several sessions.
-        foreach (var session in _media.GetSessions().OrderByDescending(s => ReferenceEquals(s, current)))
+        _media ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        var currentSession = _media.GetCurrentSession();
+        var result = new List<(DeckMedia Item, bool IsCurrent)>();
+        foreach (var session in _media.GetSessions())
         {
             ct.ThrowIfCancellationRequested();
-            try
-            {
-                var id = session.SourceAppUserModelId;
-                var art = details == true && observed.Add(id) ? ArtworkFor(id, session) : null;
-                var revision = art?.Revision ?? 0;
-                var properties = await session.TryGetMediaPropertiesAsync().AsTask(ct);
-                var info = session.GetPlaybackInfo();
-                var timeline = session.GetTimelineProperties();
-                var duration = Math.Max(0, (long)(timeline.EndTime - timeline.StartTime).TotalMilliseconds);
-                var playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                var position = (long)(timeline.Position - timeline.StartTime).TotalMilliseconds;
-                if (playing)
-                    position += (long)Math.Max(0, (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalMilliseconds);
-                var name = id.Contains("Spotify", StringComparison.OrdinalIgnoreCase) ? "Spotify"
-                    : id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(id) : id;
-                var item = new DeckMedia(id, name, properties.Title, playing, Math.Clamp(position, 0, duration), duration,
-                    info.Controls.IsPlaybackPositionEnabled, info.Controls.IsShuffleEnabled, info.Controls.IsRepeatEnabled,
-                    info.IsShuffleActive ?? false, info.AutoRepeatMode?.ToString() ?? "None");
-                if (art is not null)
-                {
-                    if (!_mediaSources.TryGetValue(id, out var source))
-                    {
-                        source = await WindowsMediaSource.Resolve(id, MediaAppName.Friendly(id), ct);
-                        if (_mediaSources.Count >= 64) _mediaSources.Clear();
-                        _mediaSources[id] = source;
-                    }
-                    string? artId = null;
-                    if (art.Cover(properties, revision) is { } cover)
-                    {
-                        artwork[cover.Token] = cover;
-                        artId = cover.Token.ToString("N");
-                    }
-                    item = item with { Details = new(source.Name, source.Icon, artId) };
-                }
-                result.Add(item);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { /* A session can close during enumeration. */ }
+            var properties = await session.TryGetMediaPropertiesAsync();
+            var info = session.GetPlaybackInfo();
+            var timeline = session.GetTimelineProperties();
+            var duration = Math.Max(0, (long)(timeline.EndTime - timeline.StartTime).TotalMilliseconds);
+            var position = (long)(timeline.Position - timeline.StartTime).TotalMilliseconds;
+            if (info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                position += (long)Math.Max(0, (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalMilliseconds);
+            var name = session.SourceAppUserModelId;
+            if (name.Contains("Spotify", StringComparison.OrdinalIgnoreCase)) name = "Spotify";
+            else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
+            result.Add((new(session.SourceAppUserModelId, name, properties.Title,
+                info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                Math.Clamp(position, 0, duration), duration,
+                info.Controls.IsPlaybackPositionEnabled, info.Controls.IsShuffleEnabled, info.Controls.IsRepeatEnabled,
+                info.IsShuffleActive ?? false, info.AutoRepeatMode?.ToString() ?? "None"),
+                ReferenceEquals(session, currentSession)));
         }
-        if (details is not null)
-        {
-            foreach (var id in _sessionArt.Keys.Where(id => !observed.Contains(id)).ToArray())
-            {
-                _sessionArt[id].Dispose();
-                _sessionArt.Remove(id);
-            }
-            if (details == false) _mediaSources.Clear();
-            _mediaArt = artwork;
-        }
-        return result;
-    }
-
-    private SessionArt ArtworkFor(string id, GlobalSystemMediaTransportControlsSession session)
-    {
-        if (_sessionArt.TryGetValue(id, out var art))
-        {
-            if (ReferenceEquals(art.Session, session)) return art;
-            art.Dispose();
-        }
-        return _sessionArt[id] = new(session);
-    }
-
-    private sealed class SessionArt : IDisposable
-    {
-        private SessionCover? _cover;
-        private long _revision;
-        public GlobalSystemMediaTransportControlsSession Session { get; }
-        public long Revision => Interlocked.Read(ref _revision);
-
-        public SessionArt(GlobalSystemMediaTransportControlsSession session)
-        {
-            Session = session;
-            Session.MediaPropertiesChanged += Changed;
-        }
-
-        private void Changed(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args) =>
-            Interlocked.Increment(ref _revision);
-
-        public SessionCover? Cover(GlobalSystemMediaTransportControlsSessionMediaProperties properties, long revision)
-        {
-            if (properties.Thumbnail is not { } thumbnail) return _cover = null;
-            var key = (properties.Title, properties.Artist, properties.AlbumTitle, properties.TrackNumber, revision);
-            if (_cover is null || _cover.Key != key) _cover = new(key, thumbnail);
-            return _cover;
-        }
-
-        public void Dispose() => Session.MediaPropertiesChanged -= Changed;
-    }
-
-    private sealed class SessionCover(
-        (string Title, string Artist, string Album, int Track, long Revision) key, IRandomAccessStreamReference thumbnail)
-    {
-        public (string Title, string Artist, string Album, int Track, long Revision) Key { get; } = key;
-        public Guid Token { get; } = Guid.NewGuid();
-        private readonly Lazy<Task<AlbumArt?>> _read = new(() => ReadThumbnail(thumbnail));
-        // Polling lists tokens without opening the streams. Concurrent requests for a cover share one bounded read.
-        public Task<AlbumArt?> Read => _read.Value;
-
-        private static async Task<AlbumArt?> ReadThumbnail(IRandomAccessStreamReference thumbnail)
-        {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-            try
-            {
-                var art = await MediaMonitor.ReadArt(thumbnail, deadline.Token, 2 * 1024 * 1024);
-                return art?.Mime is "image/png" or "image/jpeg" or "image/bmp" or "image/webp" or "image/gif" or "image/avif"
-                    ? art : null;
-            }
-            catch { return null; }
-        }
+        return result.OrderByDescending(x => x.IsCurrent).Select(x => x.Item).ToArray();
     }
     public async Task<(bool Ok, bool WasPlaying)> MediaActionWithState(string id, string action, long value, CancellationToken ct)
     {
@@ -556,18 +442,7 @@ internal sealed partial class WindowsDeckNative(MediaMonitor? mediaMonitor = nul
         finally { capture.StopRecording(); }
     }
 
-    public void Dispose()
-    {
-        StopSound(null);
-        _mediaRead.Wait();
-        try
-        {
-            foreach (var art in _sessionArt.Values) art.Dispose();
-            _sessionArt.Clear();
-            _mediaArt = [];
-        }
-        finally { _mediaRead.Release(); }
-    }
+    public void Dispose() => StopSound(null);
 
     [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] private class PolicyConfig;
     [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
